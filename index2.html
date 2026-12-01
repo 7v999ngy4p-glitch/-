@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>文字起こし</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1d2530;--sub:#667085;--line:#e1e5ea;--accent:#2f6fed;--accent-d:#2257c4;--ok:#16a34a;--warn:#b54708}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d2128;--text:#e8ecf2;--sub:#98a2b3;--line:#2e343d;--accent:#5b8cff;--accent-d:#7ba2ff;--ok:#4ade80;--warn:#f6a54a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.7 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:22px;margin:8px 0 2px}
+.lead{color:var(--sub);font-size:14px;margin:0 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 10px}
+#drop{border:2px dashed var(--line);border-radius:12px;padding:26px 12px;text-align:center;cursor:pointer;color:var(--sub)}
+#drop.over,#drop.has{border-color:var(--accent)}
+#drop b{color:var(--text);font-size:17px}
+#fname{display:block;margin-top:4px;font-size:14px;word-break:break-all}
+.badge{display:inline-block;font-size:12px;padding:2px 10px;border-radius:99px;border:1px solid var(--line);color:var(--sub);margin-top:10px}
+.badge.fast{color:var(--ok);border-color:var(--ok)}
+button{font:inherit;border:0;border-radius:12px;padding:12px 20px;background:var(--accent);color:#fff;cursor:pointer}
+button:hover{background:var(--accent-d)}
+button.big{width:100%;font-size:18px;padding:16px;margin-top:12px}
+button.sec{background:transparent;color:var(--text);border:1px solid var(--line);padding:10px 16px}
+button:disabled{opacity:.4;cursor:not-allowed}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.row label{font-size:14px;color:var(--sub)}
+select,input[type=password],textarea{font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+input[type=range]{vertical-align:middle}
+.steps{display:flex;gap:6px;margin:0 0 10px;font-size:12px;flex-wrap:wrap}
+.steps span{padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--sub)}
+.steps span.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.steps span.done{color:var(--ok);border-color:var(--ok)}
+.bar{height:10px;background:var(--line);border-radius:99px;overflow:hidden;margin:8px 0 6px}
+.bar>i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s}
+#status{font-size:14px;min-height:1.5em}
+#eta{font-size:13px;color:var(--sub)}
+#out{width:100%;min-height:320px;line-height:1.9;resize:vertical}
+details{margin-top:6px}
+details summary{cursor:pointer;font-size:14px;color:var(--sub);padding:6px 0}
+.note{font-size:13px;color:var(--sub)}
+.warn{font-size:13px;color:var(--warn)}
+.check{display:flex;gap:6px;align-items:center;font-size:14px}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<h1>文字起こし</h1>
+<p class="lead">動画・音声を選ぶだけで、文字起こし → 段落分け → 誤字の補正まで自動でやります。ファイルは端末の外に送られません。</p>
+
+<div class="card">
+  <h2>① ファイルを選ぶ</h2>
+  <div id="drop"><b>ここをタップして選ぶ</b><span id="fname" class="note">動画・音声ならなんでもOK(2時間以上の長さでも大丈夫です)</span></div>
+  <input id="file" type="file" hidden>
+  <span id="devbadge" class="badge"></span>
+  <button id="run" class="big" disabled>② 文字起こしを始める</button>
+
+  <details>
+    <summary>詳しい設定(ふだんはそのままでOK)</summary>
+    <div class="row">
+      <label>言語
+        <select id="lang"><option value="japanese">日本語</option><option value="english">英語</option><option value="auto">自動判定</option></select>
+      </label>
+      <label>精度と速さ
+        <select id="model">
+          <option value="auto" selected>おまかせ(おすすめ)</option>
+          <option value="onnx-community/whisper-tiny">いちばん速い(tiny)</option>
+          <option value="onnx-community/whisper-base">標準(base)</option>
+          <option value="onnx-community/whisper-small">高精度(small)</option>
+        </select>
+      </label>
+    </div>
+    <div class="row"><label>段落を分ける無音の長さ <input id="pause" type="range" min="0.6" max="4" step="0.1" value="1.5"> <span id="pauseV">1.5</span>秒</label></div>
+    <div class="row"><label>1段落の目安の長さ <input id="maxc" type="range" min="120" max="600" step="10" value="300"> <span id="maxcV">300</span>文字</label></div>
+    <div class="row">
+      <label class="check"><input id="fillers" type="checkbox" checked> 「えーと」「あのー」を消す</label>
+      <label class="check"><input id="punct" type="checkbox" checked> 句読点・スペース・繰り返しを整える</label>
+    </div>
+    <details>
+      <summary>よくある誤変換の登録(「誤→正」を1行ずつ)</summary>
+      <textarea id="dict" rows="4" style="width:100%" placeholder="例:&#10;以外と→意外と&#10;気ずく→気づく"></textarea>
+    </details>
+    <details>
+      <summary>Claudeで誤字脱字をさらに補う(APIキーが必要)</summary>
+      <div class="row"><input id="apikey" type="password" placeholder="Anthropic APIキー" style="flex:1;min-width:200px"></div>
+      <label class="check"><input id="usellm" type="checkbox"> 文字起こしのあとにClaudeで補正する</label>
+      <label class="check"><input id="savekey" type="checkbox"> このブラウザにキーを保存する</label>
+      <p class="warn">オンにすると、文字起こしされた「テキスト」だけが Anthropic に送信されます(音声・動画は送られません)。共有の端末にはキーを保存しないでください。</p>
+    </details>
+  </details>
+</div>
+
+<div class="card">
+  <div class="steps" id="steps"><span>準備</span><span>音声の取り出し</span><span>文字起こし</span><span>整形</span></div>
+  <div class="bar"><i id="barfill"></i></div>
+  <div id="status">ファイルを選んでください。</div>
+  <div id="eta"></div>
+  <div class="btns"><button id="stop" class="sec" disabled>中止</button></div>
+  <p class="note">処理中は、この画面を開いたままにしてください(画面が暗くならないようにします)。止まっても、同じファイルを選び直すと続きから再開できます。</p>
+</div>
+
+<div class="card">
+  <h2>③ 結果(そのまま編集できます)</h2>
+  <label class="check"><input id="ts" type="checkbox"> 段落の先頭に時刻をつける</label>
+  <textarea id="out" placeholder="ここに文字起こしの結果が出ます"></textarea>
+  <div class="btns"><button id="copy" class="sec" disabled>コピー</button><button id="dl" class="sec" disabled>.txt で保存</button></div>
+</div>
+</main>
+
+<script type="module">
+import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3";
+env.allowLocalModels = false;
+
+const $ = id => document.getElementById(id);
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const hasGPU = !!navigator.gpu && !isIOS;
+let file = null, asr = null, asrKey = "", asrDevice = "", cancelled = false, running = false, stage = "";
+let lastParas = null, edited = false;
+
+/*PURE_START*/
+const SR = 16000;
+const JA = "\\u3040-\\u30ff\\u3400-\\u9fff";
+
+function fmt(sec){
+  sec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}` : `${m}:${String(s).padStart(2,"0")}`;
+}
+
+// 30秒ごとに、できるだけ無音の位置で区切る
+function chunkAudio(a, sr = SR, win = 30, search = 5){
+  const out = []; let s = 0;
+  while (s < a.length){
+    let e = Math.min(s + win * sr, a.length);
+    if (e < a.length){
+      const frame = sr / 10; let best = e, bestv = Infinity;
+      for (let p = e - search * sr; p + frame <= e; p += frame){
+        let sum = 0; for (let i = p; i < p + frame; i++) sum += a[i] * a[i];
+        if (sum < bestv){ bestv = sum; best = Math.floor(p + frame / 2); }
+      }
+      e = best;
+    }
+    if (e <= s) e = Math.min(s + win * sr, a.length);   // 念のため前に進める
+    out.push({ start: s / sr, end: e, data: a.subarray(s, e) });
+    s = e;
+  }
+  return out;
+}
+
+// ほぼ無音(声がない)区間かどうか:短い窓ごとの音量を見て、声らしい窓がほとんどなければ無音とみなす
+function isSilent(a, sr = SR){
+  const frame = sr / 5, thr = 0.004;       // 0.2秒ごと
+  let voiced = 0, total = 0;
+  for (let p = 0; p + frame <= a.length; p += frame){
+    let sum = 0; for (let i = p; i < p + frame; i++) sum += a[i] * a[i];
+    total++; if (Math.sqrt(sum / frame) > thr) voiced++;
+  }
+  return total > 0 && voiced / total < 0.02;
+}
+
+function cleanSegment(t, o){
+  t = t.replace(/\s+/g, " ").trim();
+  if (o.ja && o.fillers){
+    t = t.replace(/(^|[、。!?！？ ])(えーっと|えーと|えっと|えー|えぇと|あのー|あのう|そのー|うーん|んー|あー)[、,]?\s*/g, "$1");
+  }
+  if (o.punct){
+    t = t.replace(/(.{2,6}?)\1{3,}/g, "$1$1");
+    if (o.ja){
+      t = t.replace(new RegExp(`([${JA}、。！？])\\s+(?=[${JA}、。！？])`, "g"), "$1");
+      t = t.replace(/,/g, "、").replace(/\.(?=\s|$)/g, "。");
+      t = t.replace(/、{2,}/g, "、").replace(/。{2,}/g, "。");
+    }
+  }
+  return t.trim();
+}
+const HALLU = /(ご視聴ありがとうございました|チャンネル登録(を)?お願いします|Thanks for watching|字幕[::]?\s*\S+)/;
+
+// 段落に分ける:無音の長さと文字数で区切る。各段落は {t:開始秒, text}
+function buildParagraphs(segs, o){
+  const ends = /[。！？!?.」』]$/;
+  const sep = o.ja ? "" : " ";
+  const paras = []; let cur = "", curT = 0, prevEnd = null;
+  const flush = () => {
+    if (cur.trim()){ let p = cur.trim(); if (o.ja && !ends.test(p)) p += "。"; paras.push({ t: curT, text: p }); }
+    cur = "";
+  };
+  for (const s of segs){
+    if (!s.text) continue;
+    const gap = prevEnd == null ? 0 : s.start - prevEnd;
+    const sentenceEnd = ends.test(cur.trim());
+    if (cur && ((gap >= o.pause && cur.length >= 60) || (cur.length >= o.maxc && sentenceEnd))) flush();
+    if (!cur) curT = s.start;
+    cur += (cur ? sep : "") + s.text;
+    prevEnd = s.end;
+  }
+  flush();
+  return paras;
+}
+
+function renderParas(paras, withTime){
+  return paras.map(p => (withTime && p.t != null ? `[${fmt(p.t)}] ` : "") + p.text).join("\n\n");
+}
+
+function applyDictText(text, dictText){
+  for (const l of dictText.split("\n")){
+    const m = l.split(/→|->/);
+    if (m.length === 2 && m[0].trim()) text = text.split(m[0].trim()).join(m[1].trim());
+  }
+  return text;
+}
+/*PURE_END*/
+
+/* ---------- 設定の保存 ---------- */
+const store = {
+  get(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } },
+  set(k,v){ try{ localStorage.setItem(k,v); }catch(e){} },
+  del(k){ try{ localStorage.removeItem(k); }catch(e){} }
+};
+$("dict").value = store.get("tr_dict") || "";
+$("dict").addEventListener("input", () => store.set("tr_dict", $("dict").value));
+if (store.get("tr_key")) { $("apikey").value = store.get("tr_key"); $("savekey").checked = true; }
+for (const id of ["lang", "model"]){
+  const v = store.get("tr_" + id); if (v && [...$(id).options].some(o => o.value === v)) $(id).value = v;
+  $(id).addEventListener("change", () => store.set("tr_" + id, $(id).value));
+}
+$("ts").checked = store.get("tr_ts") === "1";
+$("pause").oninput = e => $("pauseV").textContent = e.target.value;
+$("maxc").oninput = e => $("maxcV").textContent = e.target.value;
+
+function chooseModel(){
+  const v = $("model").value;
+  if (v !== "auto") return v;
+  if (isIOS) return "onnx-community/whisper-tiny";
+  return hasGPU ? "onnx-community/whisper-small" : "onnx-community/whisper-base";
+}
+const badge = $("devbadge");
+badge.textContent = hasGPU ? "⚡ 高速モード(GPU)で動きます" : (isIOS ? "📱 iPhoneではCPUで動きます(時間がかかります)" : "🐢 通常モード(CPU)で動きます");
+if (hasGPU) badge.classList.add("fast");
+
+/* ---------- 画面の表示 ---------- */
+function setStatus(t){ $("status").textContent = t; }
+function setEta(t){ $("eta").textContent = t || ""; }
+function setBar(p){ $("barfill").style.width = Math.max(0, Math.min(100, p)) + "%"; }
+function setStep(n){   // 0:準備 1:音声 2:文字起こし 3:整形 4:完了
+  [...$("steps").children].forEach((el, i) => { el.className = i < n ? "done" : (i === n ? "on" : ""); });
+}
+setStep(-1);
+
+/* ---------- ファイル選択 ---------- */
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+["dragover","dragenter"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => { if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); });
+$("file").onchange = e => { if (e.target.files[0]) setFile(e.target.files[0]); };
+function setFile(f){
+  file = f;
+  const size = f.size >= 1073741824 ? (f.size / 1073741824).toFixed(2) + "GB" : (f.size / 1048576).toFixed(1) + "MB";
+  drop.innerHTML = "<b>✓ 選択しました</b>";
+  const sp = document.createElement("span"); sp.id = "fname"; sp.className = "note"; sp.textContent = `${f.name}(${size})`;
+  drop.appendChild(sp); drop.classList.add("has");
+  $("run").disabled = running;
+  setStatus("「② 文字起こしを始める」を押してください。");
+}
+
+/* ---------- 画面を消さない ---------- */
+let wakeLock = null;
+async function keepAwake(){ try{ if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); }catch(e){} }
+async function releaseAwake(){ try{ if (wakeLock) await wakeLock.release(); }catch(e){} wakeLock = null; }
+document.addEventListener("visibilitychange", () => { if (running && document.visibilityState === "visible") keepAwake(); });
+
+/* ---------- 音声を丸ごと読む方法(エンジンが使えない時の予備) ---------- */
+async function decodeAudio(f){
+  let buf = await f.arrayBuffer();
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx({ sampleRate: SR });
+  let ab;
+  try { ab = await ctx.decodeAudioData(buf); }
+  catch(e){ throw new Error("音声を読み取れませんでした(" + (e && e.message ? e.message : e) + ")。形式が未対応か、ファイルが大きすぎてメモリが足りない可能性があります。"); }
+  finally { buf = null; ctx.close && ctx.close(); }
+  const n = ab.length, ch = ab.numberOfChannels, out = new Float32Array(n);
+  for (let c = 0; c < ch; c++){ const d = ab.getChannelData(c); for (let i = 0; i < n; i++) out[i] += d[i] / ch; }
+  ab = null;
+  return out;
+}
+
+/* ---------- モデル読み込み ---------- */
+async function getAsr(modelId, forceWasm = false){
+  if (asr && asrKey === modelId && (!forceWasm || asrDevice === "wasm")) return asr;
+  const files = {};
+  const cb = d => {
+    if (d.status === "progress" && d.file){
+      files[d.file] = d.progress || 0;
+      const v = Object.values(files); const avg = v.reduce((a,b)=>a+b,0) / v.length;
+      setStatus(`文字起こしモデルをダウンロード中… ${avg.toFixed(0)}%(初回だけです)`);
+      setBar(avg * 0.15);
+    }
+  };
+  setStatus("文字起こしモデルを準備しています…");
+  try{
+    if (forceWasm || !hasGPU) throw new Error("no webgpu");
+    asr = await pipeline("automatic-speech-recognition", modelId,
+      { device: "webgpu", dtype: { encoder_model: "fp32", decoder_model_merged: "q4" }, progress_callback: cb });
+    asrDevice = "webgpu";
+  }catch(e){
+    asr = await pipeline("automatic-speech-recognition", modelId,
+      { device: "wasm", dtype: "q8", progress_callback: cb });
+    asrDevice = "wasm";
+  }
+  asrKey = modelId;
+  return asr;
+}
+
+/* ---------- 音声処理エンジン(ffmpeg.wasm):ファイルを丸ごと読まず、少しずつ取り出す ---------- */
+const ffLog = [];
+let ff = null;
+async function loadFFmpeg(){
+  if (ff) return ff;
+  const base = "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/";
+  const core = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm/";
+  const { FFmpeg } = await import(base + "index.js");
+  const blobOf = async (url, type) => URL.createObjectURL(new Blob([await (await fetch(url)).arrayBuffer()], { type }));
+  let w = await (await fetch(base + "worker.js")).text();
+  w = w.replace(/from\s*["']\.\/([^"']+)["']/g, (m, f) => `from "${base}${f}"`);
+  const classWorkerURL = URL.createObjectURL(new Blob([w], { type: "text/javascript" }));
+  const f = new FFmpeg();
+  f.on("log", ({ message }) => { if (ffLog.length < 400) ffLog.push(message); });
+  await f.load({
+    classWorkerURL,
+    coreURL: await blobOf(core + "ffmpeg-core.js", "text/javascript"),
+    wasmURL: await blobOf(core + "ffmpeg-core.wasm", "application/wasm")
+  });
+  ff = f;
+  return f;
+}
+
+/* ---------- Claudeによる補正(任意) ---------- */
+async function claudeFix(texts, key){
+  const batches = []; let cur = [], len = 0;
+  for (const p of texts){ if (len + p.length > 2500 && cur.length){ batches.push(cur); cur = []; len = 0; } cur.push(p); len += p.length; }
+  if (cur.length) batches.push(cur);
+  const fixed = [];
+  for (let i = 0; i < batches.length; i++){
+    if (cancelled) throw new Error("中止しました");
+    setStatus(`Claudeで誤字脱字を補正中… (${i+1}/${batches.length})`);
+    setBar(90 + 10 * i / batches.length);
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+      body: JSON.stringify({
+        model: "claude-sonnet-5-5", max_tokens: 8000,
+        system: "あなたは文字起こしの校正者です。音声認識で生じた誤変換・誤字脱字・助詞の欠落・不自然な表記を、文脈から判断して自然に直してください。内容の要約・追加・言い換え・削除はしないこと。話し言葉のニュアンスは残すこと。段落の区切り(空行)は入力のまま変えず、校正後の本文だけを出力すること。前置きや説明は書かない。",
+        messages: [{ role: "user", content: batches[i].join("\n\n") }]
+      })
+    });
+    if (!res.ok) throw new Error(`Claude APIエラー(${res.status})。キーを確認してください。`);
+    const j = await res.json();
+    const text = (j.content || []).map(c => c.text || "").join("").trim();
+    const parts = text.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
+    // 段落の数が合わない時は、その区切りは元の文章を使う(ずれを防ぐ)
+    if (parts.length === batches[i].length) fixed.push(...parts); else fixed.push(...batches[i]);
+  }
+  return fixed;
+}
+
+/* ---------- 実行 ---------- */
+$("run").onclick = async () => {
+  if (!file || running) return;
+  running = true; cancelled = false;
+  $("run").disabled = true; $("stop").disabled = false;
+  $("copy").disabled = $("dl").disabled = true;
+  $("out").value = ""; lastParas = null; edited = false; setBar(0); setEta(""); setStep(0);
+  let mounted = false;
+  keepAwake();
+  const tStart = performance.now();
+  try{
+    const lang = $("lang").value, ja = lang === "japanese";
+    const o = { ja, fillers: $("fillers").checked, punct: $("punct").checked,
+                pause: parseFloat($("pause").value), maxc: parseInt($("maxc").value, 10) };
+    const modelId = chooseModel();
+    const segs = [];
+    let total = 0;
+
+    // 前回の続きから再開できるか確認
+    const sig = [file.name, file.size, file.lastModified, modelId, lang].join("|");
+    let resumeStart = 0;
+    try{
+      const saved = JSON.parse(store.get("tr_resume") || "null");
+      if (saved && saved.sig === sig && saved.start > 0 &&
+          confirm(`前回の続き(${fmt(saved.start)}〜)から再開しますか?\n「キャンセル」で最初からやり直します。`)){
+        segs.push(...saved.segs); resumeStart = saved.start;
+      }
+    }catch(e){}
+    let t0 = performance.now(), skipped = 0;
+
+    stage = "モデルの読み込み";
+    let model = await getAsr(modelId);
+    if (cancelled) throw new Error("中止しました");
+
+    // 30秒ぶんの音声を文字起こしして segs に追加する
+    const transcribe = async (c, offset) => {
+      const dur = c.data.length / SR;
+      stage = `文字起こし(${asrDevice === "webgpu" ? "GPU" : "CPU"}・${fmt(offset)})`;
+      setStatus(`文字起こし中… ${fmt(offset)}${total ? " / " + fmt(total) : ""}`);
+      if (total){
+        setBar(15 + 75 * Math.min(1, offset / total));
+        if (offset - resumeStart > 90){
+          const rate = (performance.now() - t0) / 1000 / (offset - resumeStart);   // 実時間 / 音声時間
+          const left = Math.max(1, Math.round((total - offset) * rate / 60));
+          setEta(`残り約${left >= 60 ? Math.floor(left / 60) + "時間" + (left % 60) + "分" : left + "分"}(${rate < 1 ? "実時間の" + Math.round(rate * 100) + "%の速さ" : "実時間の" + rate.toFixed(1) + "倍かかっています"})`);
+        }
+      }
+      if (isSilent(c.data)){ skipped++; return; }            // 声のない区間は飛ばす(時間の節約)
+      const opt = { language: lang === "auto" ? null : lang, task: "transcribe", return_timestamps: true };
+      let r;
+      try{ r = await model(c.data, opt); }
+      catch(err){
+        if (asrDevice !== "webgpu") throw err;
+        setStatus("GPUで失敗したためCPUに切り替えます…(遅くなります)");
+        model = await getAsr(modelId, true);
+        r = await model(c.data, opt);
+      }
+      const list = r.chunks && r.chunks.length ? r.chunks : [{ text: r.text, timestamp: [0, dur] }];
+      for (const s of list){
+        const raw = (s.text || "").trim();
+        if (!raw || HALLU.test(raw)) continue;
+        const text = cleanSegment(raw, o);
+        const last = segs[segs.length - 1];
+        if (!text || (last && last.text === text)) continue;
+        segs.push({ start: offset + (s.timestamp[0] ?? 0), end: offset + (s.timestamp[1] ?? dur), text });
+      }
+      $("out").value = segs.map(s => s.text).join(ja ? "" : " ");
+      $("out").scrollTop = $("out").scrollHeight;
+    };
+
+    stage = "音声処理エンジンの読み込み";
+    setStatus("音声処理エンジンを準備しています…(初回のみ約30MB)"); setBar(15);
+    let ffm = null;
+    try{ ffm = await loadFFmpeg(); }catch(e){ console.warn("ffmpeg load failed", e); }
+    if (cancelled) throw new Error("中止しました");
+
+    if (ffm){
+      /* ---- 少しずつ取り出して処理(長い・大きいファイル向け) ---- */
+      setStep(1);
+      stage = "ファイルの読み取り";
+      const ext = (file.name.match(/\.[A-Za-z0-9]{1,5}$/) || [".bin"])[0];
+      const name = "input" + ext;
+      const wf = new File([file], name);
+      try{ await ffm.createDir("/data"); }catch(e){}
+      await ffm.mount("WORKERFS", { files: [wf] }, "/data"); mounted = true;
+      const path = "/data/" + name;
+
+      ffLog.length = 0;
+      try{ await ffm.exec(["-i", path]); }catch(e){}
+      const dm = ffLog.join("\n").match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+      total = dm ? (+dm[1] * 3600 + +dm[2] * 60 + +dm[3]) : 0;
+
+      const SEG = 300, LOOK = 10;      // 5分ずつ処理(切れ目用に10秒だけ先読み)
+      // 指定位置から5分ぶんの音声を取り出す(取り出せなければ null)
+      const extract = async (from) => {
+        await ffm.exec(["-ss", String(from), "-t", String(SEG + LOOK), "-i", path,
+                        "-vn", "-ac", "1", "-ar", String(SR), "-f", "s16le", "-y", "seg.pcm"]);
+        let raw;
+        try{ raw = await ffm.readFile("seg.pcm"); }catch(e){ raw = new Uint8Array(0); }
+        try{ await ffm.deleteFile("seg.pcm"); }catch(e){}
+        const n = raw.byteLength >> 1;
+        if (n < 8000) return null;
+        const i16 = new Int16Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + n * 2));
+        const f32 = new Float32Array(n);
+        for (let i = 0; i < n; i++) f32[i] = i16[i] / 32768;
+        return f32;
+      };
+
+      let start = resumeStart;
+      stage = `音声の取り出し(${fmt(start)}〜)`;
+      let cur = await extract(start);
+      if (!cur) throw new Error("音声が見つかりませんでした(音声トラックがない、または未対応の形式です)");
+      setStep(2);
+      while (cur){
+        if (cancelled) throw new Error("中止しました");
+        const eof = cur.length < (SEG + LOOK) * SR * 0.98;
+        let chunks = chunkAudio(cur);
+        if (!eof){
+          const limit = cur.length - LOOK * SR;
+          const keep = chunks.filter(c => c.end <= limit);
+          if (keep.length) chunks = keep;
+        }
+        const nextStart = start + chunks[chunks.length - 1].end / SR;
+        // 文字起こしをしている間に、次の5分ぶんを裏で取り出しておく(待ち時間を減らす)
+        const nextP = eof ? null : extract(nextStart);
+        if (nextP) nextP.catch(() => {});
+        for (const c of chunks){
+          if (cancelled) throw new Error("中止しました");
+          await transcribe(c, start + c.start);
+        }
+        try{ store.set("tr_resume", JSON.stringify({ sig, start: nextStart, segs })); }catch(e){}
+        if (!nextP) break;
+        start = nextStart;
+        cur = await nextP;
+      }
+    } else {
+      /* ---- エンジンを読み込めなかった場合:従来の方法(小さいファイル向け) ---- */
+      setStep(1);
+      stage = "音声の読み取り";
+      setStatus("音声を取り出しています…(エンジン未使用・大きいファイルは失敗しやすいです)");
+      segs.length = 0; resumeStart = 0;
+      const audio = await decodeAudio(file);
+      const chunks = chunkAudio(audio);
+      total = audio.length / SR;
+      t0 = performance.now(); setStep(2);
+      for (const c of chunks){
+        if (cancelled) throw new Error("中止しました");
+        await transcribe(c, c.start);
+      }
+    }
+
+    // ---- 整形 ----
+    setStep(3); setEta(""); stage = "整形"; setBar(90);
+    setStatus("段落に分けて、整えています…");
+    let paras = buildParagraphs(segs, o).map(p => ({ t: p.t, text: applyDictText(p.text, $("dict").value) }));
+
+    const key = $("apikey").value.trim();
+    if ($("usellm").checked){
+      if (!key) setStatus("APIキーが未入力のため、Claudeによる補正は省略しました。");
+      else {
+        try{
+          const fixed = await claudeFix(paras.map(p => p.text), key);
+          if (fixed.length === paras.length) paras = paras.map((p, i) => ({ t: p.t, text: fixed[i] }));
+        }catch(e){ if (cancelled) throw e; alert(e.message + "\nClaudeの補正なしで結果を表示します。"); }
+      }
+    }
+    if ($("savekey").checked && key) store.set("tr_key", key); else store.del("tr_key");
+
+    lastParas = paras; edited = false;
+    $("out").value = renderParas(paras, $("ts").checked);
+    store.del("tr_resume");
+    setBar(100); setStep(4);
+    const mins = Math.max(1, Math.round((performance.now() - tStart) / 60000));
+    setStatus(paras.length ? `完了:${paras.length}段落、${$("out").value.length}文字(所要 約${mins}分${skipped ? "・無音" + skipped + "区間を省略" : ""})` : "音声からテキストを検出できませんでした。");
+    $("copy").disabled = $("dl").disabled = !paras.length;
+  }catch(e){
+    console.error(e);
+    const msg = (e && (e.message || e.name)) ? (e.name && e.name !== "Error" ? e.name + ": " : "") + e.message : String(e);
+    setStatus(cancelled ? msg : `エラー【${stage}】${msg}`);
+    if (!cancelled) setEta("同じファイルを選び直すと、続きから再開できる場合があります。");
+  }finally{
+    releaseAwake();
+    if (mounted && ff){ try{ await ff.unmount("/data"); }catch(e){} }
+    running = false; $("run").disabled = !file; $("stop").disabled = true;
+  }
+};
+$("stop").onclick = () => { cancelled = true; setStatus("中止しています…(いまの区間が終わるまで少し待ちます)"); };
+
+/* ---------- 結果:時刻の表示切り替え・コピー・保存 ---------- */
+$("out").addEventListener("input", () => { edited = true; });
+$("ts").addEventListener("change", () => {
+  store.set("tr_ts", $("ts").checked ? "1" : "0");
+  if (!lastParas) return;
+  if (edited && !confirm("編集した内容が元の文章に戻ります。時刻の表示を切り替えますか?")){ $("ts").checked = !$("ts").checked; return; }
+  $("out").value = renderParas(lastParas, $("ts").checked); edited = false;
+});
+$("copy").onclick = async () => {
+  const t = $("out").value;
+  try{ await navigator.clipboard.writeText(t); }
+  catch(e){ $("out").select(); document.execCommand("copy"); }
+  const b = $("copy"); const old = b.textContent; b.textContent = "コピーしました"; setTimeout(() => b.textContent = old, 1500);
+};
+$("dl").onclick = () => {
+  const blob = new Blob([$("out").value], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = (file ? file.name.replace(/\.[^.]+$/, "") : "transcript") + ".txt";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+</script>
+</body>
+</html>
